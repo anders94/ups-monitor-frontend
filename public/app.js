@@ -246,9 +246,10 @@ function updateChart(metricsData, eventsData) {
   if (!state.chart) return;
 
   // Prepare power data
+  // Handle both raw metrics (timestamp, outputPowerWatts) and aggregated metrics (bucketStart, avgOutputPowerWatts)
   const powerData = metricsData.map(metric => ({
-    x: new Date(metric.timestamp),
-    y: parseFloat(metric.outputPowerWatts)
+    x: new Date(metric.timestamp || metric.bucketStart),
+    y: parseFloat(metric.outputPowerWatts || metric.avgOutputPowerWatts)
   }));
 
   // Prepare battery event data
@@ -296,10 +297,17 @@ function renderStats(metricsData, eventsData) {
   }
 
   // Calculate power statistics
-  const powerValues = metricsData.map(m => parseFloat(m.outputPowerWatts));
+  // Handle both raw metrics (outputPowerWatts) and aggregated metrics (avgOutputPowerWatts, maxOutputPowerWatts, minOutputPowerWatts)
+  const powerValues = metricsData.map(m => parseFloat(m.outputPowerWatts || m.avgOutputPowerWatts));
   const avgPower = powerValues.reduce((sum, val) => sum + val, 0) / powerValues.length;
-  const maxPower = Math.max(...powerValues);
-  const minPower = Math.min(...powerValues);
+
+  // For aggregated data, use the max/min from the buckets if available
+  const maxPower = metricsData[0]?.maxOutputPowerWatts
+    ? Math.max(...metricsData.map(m => parseFloat(m.maxOutputPowerWatts)))
+    : Math.max(...powerValues);
+  const minPower = metricsData[0]?.minOutputPowerWatts
+    ? Math.min(...metricsData.map(m => parseFloat(m.minOutputPowerWatts)))
+    : Math.min(...powerValues);
 
   elements.avgPower.textContent = `${avgPower.toFixed(0)} W`;
   elements.peakPower.textContent = `${maxPower.toFixed(0)} W`;
