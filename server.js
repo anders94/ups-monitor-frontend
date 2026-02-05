@@ -32,11 +32,11 @@ app.get('/api/devices', async (req, res) => {
 app.get('/api/devices/:id/metrics/power', async (req, res) => {
   try {
     const { id } = req.params;
-    const { start, end } = req.query;
+    const { start, end, bucket } = req.query;
 
     const response = await axios.get(
       `${BACKEND_URL}/api/v1/devices/${id}/metrics/power`,
-      { params: { start, end } }
+      { params: { start, end, bucket } }
     );
     res.json(response.data);
   } catch (error) {

@@ -91,9 +91,32 @@ async function fetchDevices() {
   }
 }
 
+/**
+ * Calculate appropriate bucket size in seconds based on time range
+ * Aims for 60-120 data points for optimal chart resolution
+ */
+function calculateBucketSize(start, end) {
+  const durationMs = end - start;
+  const durationHours = durationMs / (1000 * 60 * 60);
+
+  // Target ~100 data points for good resolution
+  if (durationHours <= 1) {
+    return 60;        // 1 minute for <= 1 hour
+  } else if (durationHours <= 6) {
+    return 300;       // 5 minutes for <= 6 hours (~72 points)
+  } else if (durationHours <= 24) {
+    return 900;       // 15 minutes for <= 24 hours (~96 points)
+  } else if (durationHours <= 168) { // 7 days
+    return 7200;      // 2 hours for <= 7 days (~84 points)
+  } else {
+    return 28800;     // 8 hours for > 7 days (~90 points for 30 days)
+  }
+}
+
 async function fetchMetrics(deviceId, start, end) {
   try {
-    const url = `/api/devices/${deviceId}/metrics/power?start=${formatDateTime(start)}&end=${formatDateTime(end)}`;
+    const bucketSize = calculateBucketSize(start, end);
+    const url = `/api/devices/${deviceId}/metrics/power?start=${formatDateTime(start)}&end=${formatDateTime(end)}&bucket=${bucketSize}`;
     const response = await fetch(url);
     if (!response.ok) throw new Error('Failed to fetch metrics');
 
