@@ -152,18 +152,47 @@ function initChart() {
     type: 'line',
     data: {
       datasets: [
+        // Dataset 0: Maximum Power (invisible upper boundary, fill down to average with red)
         {
-          label: 'Power (Watts)',
+          label: 'Maximum Power',
           data: [],
-          borderColor: 'rgb(13, 110, 253)',
-          backgroundColor: 'rgba(13, 110, 253, 0.1)',
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(220, 53, 69, 0.3)',  // Red fill for above average
+          borderWidth: 0,
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          fill: '+1',  // Fill to next dataset (average) with red
+          yAxisID: 'y',
+          order: 3
+        },
+        // Dataset 1: Average Power (white line, fill down to minimum with green)
+        {
+          label: 'Average Power',
+          data: [],
+          borderColor: 'rgb(255, 255, 255)',  // White line
+          backgroundColor: 'rgba(25, 135, 84, 0.3)',  // Green fill for below average
           borderWidth: 2,
-          fill: true,
+          fill: '+1',  // Fill to next dataset (minimum) with green
           tension: 0.4,
           pointRadius: 0,
           pointHoverRadius: 5,
-          yAxisID: 'y'
+          yAxisID: 'y',
+          order: 1
         },
+        // Dataset 2: Minimum Power (invisible lower boundary)
+        {
+          label: 'Minimum Power',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'transparent',
+          borderWidth: 0,
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          fill: false,
+          yAxisID: 'y',
+          order: 2
+        },
+        // Dataset 3: Battery Events
         {
           label: 'Battery Events',
           data: [],
@@ -187,14 +216,27 @@ function initChart() {
       plugins: {
         legend: {
           display: true,
-          position: 'top'
+          position: 'top',
+          labels: {
+            filter: function(legendItem, chartData) {
+              // Hide legend items for hidden datasets
+              const dataset = chartData.datasets[legendItem.datasetIndex];
+              return !dataset.hidden;
+            }
+          }
         },
         tooltip: {
+          mode: 'index',
+          intersect: false,
           callbacks: {
             label: function(context) {
-              if (context.datasetIndex === 0) {
-                return `Power: ${context.parsed.y.toFixed(2)} W`;
+              if (context.datasetIndex <= 2) {
+                // Power datasets - show in visual order: max, avg, min
+                const datasetLabel = context.dataset.label;
+                const value = context.parsed.y.toFixed(2);
+                return `${datasetLabel}: ${value} W`;
               } else {
+                // Battery events
                 const event = context.raw.event;
                 if (event) {
                   return [
@@ -205,6 +247,10 @@ function initChart() {
                 }
                 return 'Battery Event';
               }
+            },
+            beforeBody: function(tooltipItems) {
+              // Sort tooltip items to ensure order: Max (0), Avg (1), Min (2)
+              tooltipItems.sort((a, b) => a.datasetIndex - b.datasetIndex);
             }
           }
         },
@@ -268,12 +314,46 @@ function initChart() {
 function updateChart(metricsData, eventsData) {
   if (!state.chart) return;
 
-  // Prepare power data
-  // Handle both raw metrics (timestamp, outputPowerWatts) and aggregated metrics (bucketStart, avgOutputPowerWatts)
-  const powerData = metricsData.map(metric => ({
+  // Prepare power datasets (min, avg, max)
+  // Handle both raw metrics (timestamp, outputPowerWatts) and aggregated metrics (bucketStart, avgOutputPowerWatts, minOutputPowerWatts, maxOutputPowerWatts)
+
+  // Detect if we have aggregated data with min/max
+  const hasMinMax = metricsData.length > 0 &&
+    (metricsData[0].minOutputPowerWatts !== undefined || metricsData[0].maxOutputPowerWatts !== undefined);
+
+  // For raw metrics (1-minute intervals), all three datasets use the same value (no range)
+  // For aggregated metrics, use respective min/avg/max values
+  const maxData = metricsData.map(metric => ({
+    x: new Date(metric.timestamp || metric.bucketStart),
+    y: parseFloat(metric.maxOutputPowerWatts || metric.outputPowerWatts || metric.avgOutputPowerWatts)
+  }));
+
+  const avgData = metricsData.map(metric => ({
     x: new Date(metric.timestamp || metric.bucketStart),
     y: parseFloat(metric.outputPowerWatts || metric.avgOutputPowerWatts)
   }));
+
+  const minData = metricsData.map(metric => ({
+    x: new Date(metric.timestamp || metric.bucketStart),
+    y: parseFloat(metric.minOutputPowerWatts || metric.outputPowerWatts || metric.avgOutputPowerWatts)
+  }));
+
+  // Update dataset labels and visibility based on data type
+  if (hasMinMax) {
+    // Aggregated data - show all three with proper labels
+    state.chart.data.datasets[0].label = 'Maximum Power';
+    state.chart.data.datasets[1].label = 'Average Power';
+    state.chart.data.datasets[2].label = 'Minimum Power';
+    state.chart.data.datasets[0].hidden = false;
+    state.chart.data.datasets[2].hidden = false;
+  } else {
+    // Raw data - hide min/max, show only average as "Power"
+    state.chart.data.datasets[0].label = 'Maximum Power';
+    state.chart.data.datasets[1].label = 'Power';
+    state.chart.data.datasets[2].label = 'Minimum Power';
+    state.chart.data.datasets[0].hidden = true;
+    state.chart.data.datasets[2].hidden = true;
+  }
 
   // Prepare battery event data
   const eventData = [];
@@ -299,8 +379,10 @@ function updateChart(metricsData, eventsData) {
   });
 
   // Update chart datasets
-  state.chart.data.datasets[0].data = powerData;
-  state.chart.data.datasets[1].data = eventData;
+  state.chart.data.datasets[0].data = maxData;    // Maximum (invisible upper boundary)
+  state.chart.data.datasets[1].data = avgData;    // Average (main visible line)
+  state.chart.data.datasets[2].data = minData;    // Minimum (invisible lower boundary)
+  state.chart.data.datasets[3].data = eventData;  // Battery events
 
   // Reset zoom
   state.chart.resetZoom();
