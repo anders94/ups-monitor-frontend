@@ -2,6 +2,8 @@
 const state = {
   selectedDeviceId: null,
   timeRange: { start: null, end: null },
+  activePresetHours: null,
+  autoRefreshTimer: null,
   chart: null,
   devices: []
 };
@@ -152,27 +154,27 @@ function initChart() {
     type: 'line',
     data: {
       datasets: [
-        // Dataset 0: Maximum Power (invisible upper boundary, fill down to average with red)
+        // Dataset 0: Maximum Power (invisible upper boundary, fill down to average with orange)
         {
           label: 'Maximum Power',
           data: [],
           borderColor: 'transparent',
-          backgroundColor: 'rgba(220, 53, 69, 0.3)',  // Red fill for above average
+          backgroundColor: 'rgba(255, 99, 99, 0.85)',  // Light red - used for tooltip/legend
           borderWidth: 0,
           pointRadius: 0,
           pointHoverRadius: 0,
-          fill: '+1',  // Fill to next dataset (average) with red
+          fill: { target: '+1', above: 'rgba(255, 99, 99, 0.25)', below: 'rgba(255, 99, 99, 0.25)' },
           yAxisID: 'y',
           order: 3
         },
-        // Dataset 1: Average Power (white line, fill down to minimum with green)
+        // Dataset 1: Average Power (white line, fill down to minimum with cyan)
         {
           label: 'Average Power',
           data: [],
-          borderColor: 'rgb(255, 255, 255)',  // White line
-          backgroundColor: 'rgba(25, 135, 84, 0.3)',  // Green fill for below average
+          borderColor: 'rgb(255, 255, 255)',
+          backgroundColor: 'rgb(255, 255, 255)',  // White - used for tooltip/legend
           borderWidth: 2,
-          fill: '+1',  // Fill to next dataset (minimum) with green
+          fill: { target: '+1', above: 'rgba(102, 187, 106, 0.2)', below: 'rgba(102, 187, 106, 0.2)' },
           tension: 0.4,
           pointRadius: 0,
           pointHoverRadius: 5,
@@ -184,7 +186,7 @@ function initChart() {
           label: 'Minimum Power',
           data: [],
           borderColor: 'transparent',
-          backgroundColor: 'transparent',
+          backgroundColor: 'rgba(102, 187, 106, 0.85)',  // Light green - used for tooltip/legend
           borderWidth: 0,
           pointRadius: 0,
           pointHoverRadius: 0,
@@ -196,8 +198,8 @@ function initChart() {
         {
           label: 'Battery Events',
           data: [],
-          backgroundColor: 'rgba(220, 53, 69, 0.3)',
-          borderColor: 'rgba(220, 53, 69, 0.8)',
+          backgroundColor: 'rgba(255, 0, 0, 0.4)',
+          borderColor: 'rgb(255, 0, 0)',
           borderWidth: 1,
           type: 'bar',
           barPercentage: 1.0,
@@ -218,10 +220,24 @@ function initChart() {
           display: true,
           position: 'top',
           labels: {
-            filter: function(legendItem, chartData) {
-              // Hide legend items for hidden datasets
-              const dataset = chartData.datasets[legendItem.datasetIndex];
-              return !dataset.hidden;
+            generateLabels: function(chart) {
+              const legendColors = [
+                { fill: 'rgba(255, 99, 99, 0.7)',    stroke: 'rgba(255, 99, 99, 1)' },     // Max - light red
+                { fill: 'rgba(255, 255, 255, 0.9)',  stroke: 'rgb(255, 255, 255)' },        // Avg - white
+                { fill: 'rgba(102, 187, 106, 0.7)',  stroke: 'rgba(102, 187, 106, 1)' },   // Min - light green
+                { fill: 'rgba(255, 0, 0, 0.5)',      stroke: 'rgb(255, 0, 0)' }             // Battery - red
+              ];
+              return chart.data.datasets
+                .map((ds, i) => ({
+                  text: ds.label,
+                  fillStyle: legendColors[i].fill,
+                  strokeStyle: legendColors[i].stroke,
+                  lineWidth: 2,
+                  hidden: !!ds.hidden,
+                  index: i,
+                  datasetIndex: i
+                }))
+                .filter(item => !item.hidden);
             }
           }
         },
@@ -436,11 +452,17 @@ function renderStats(metricsData, eventsData) {
 }
 
 // Time Range Functions
+function startAutoRefresh() {
+  if (state.autoRefreshTimer) clearInterval(state.autoRefreshTimer);
+  state.autoRefreshTimer = setInterval(silentLoadData, 60 * 1000);
+}
+
 function setTimeRange(hours) {
   const end = new Date();
   const start = new Date(end.getTime() - (hours * 60 * 60 * 1000));
 
   state.timeRange = { start, end };
+  state.activePresetHours = hours;
 
   // Update custom inputs
   elements.customStart.value = start.toISOString().slice(0, 16);
@@ -484,6 +506,7 @@ function setCustomRange() {
   }
 
   state.timeRange = { start, end };
+  state.activePresetHours = null;
 
   // Remove active class from preset buttons
   elements.timeRangeBtns.forEach(btn => btn.classList.remove('active'));
@@ -512,6 +535,105 @@ async function loadData() {
     showToast('Error loading data. Please try again.', 'danger');
   } finally {
     hideLoading();
+  }
+}
+
+async function silentLoadData() {
+  if (!state.selectedDeviceId) return;
+
+  // Slide the window forward for preset ranges
+  if (state.activePresetHours !== null) {
+    const end = new Date();
+    const start = new Date(end.getTime() - (state.activePresetHours * 60 * 60 * 1000));
+    state.timeRange = { start, end };
+    elements.customStart.value = start.toISOString().slice(0, 16);
+    elements.customEnd.value = end.toISOString().slice(0, 16);
+  }
+
+  if (!state.timeRange.start || !state.timeRange.end) return;
+
+  try {
+    const [metricsData, eventsData] = await Promise.all([
+      fetchMetrics(state.selectedDeviceId, state.timeRange.start, state.timeRange.end),
+      fetchBatteryEvents(state.selectedDeviceId, state.timeRange.start, state.timeRange.end)
+    ]);
+    updateChartSilent(metricsData, eventsData);
+    renderStats(metricsData, eventsData);
+  } catch (error) {
+    console.error('Silent refresh error:', error);
+  }
+}
+
+function updateChartSilent(metricsData, eventsData) {
+  if (!state.chart) return;
+
+  const hasMinMax = metricsData.length > 0 &&
+    (metricsData[0].minOutputPowerWatts !== undefined || metricsData[0].maxOutputPowerWatts !== undefined);
+
+  const maxData = metricsData.map(metric => ({
+    x: new Date(metric.timestamp || metric.bucketStart),
+    y: parseFloat(metric.maxOutputPowerWatts || metric.outputPowerWatts || metric.avgOutputPowerWatts)
+  }));
+  const avgData = metricsData.map(metric => ({
+    x: new Date(metric.timestamp || metric.bucketStart),
+    y: parseFloat(metric.outputPowerWatts || metric.avgOutputPowerWatts)
+  }));
+  const minData = metricsData.map(metric => ({
+    x: new Date(metric.timestamp || metric.bucketStart),
+    y: parseFloat(metric.minOutputPowerWatts || metric.outputPowerWatts || metric.avgOutputPowerWatts)
+  }));
+
+  const eventData = [];
+  eventsData.forEach(event => {
+    const eventStart = new Date(event.eventStart);
+    const eventEnd = event.eventEnd ? new Date(event.eventEnd) : new Date();
+    eventData.push({ x: eventStart, y: 1, event: event });
+    if (event.eventEnd) eventData.push({ x: eventEnd, y: 1, event: event });
+  });
+
+  if (hasMinMax) {
+    state.chart.data.datasets[0].label = 'Maximum Power';
+    state.chart.data.datasets[1].label = 'Average Power';
+    state.chart.data.datasets[2].label = 'Minimum Power';
+    state.chart.data.datasets[0].hidden = false;
+    state.chart.data.datasets[2].hidden = false;
+  } else {
+    state.chart.data.datasets[0].label = 'Maximum Power';
+    state.chart.data.datasets[1].label = 'Power';
+    state.chart.data.datasets[2].label = 'Minimum Power';
+    state.chart.data.datasets[0].hidden = true;
+    state.chart.data.datasets[2].hidden = true;
+  }
+
+  // Attempt an in-place slide: drop stale points from the front, push new ones at the back
+  const currentAvg = state.chart.data.datasets[1].data;
+  const newDatasets = [maxData, avgData, minData];
+  let didSlide = false;
+
+  if (currentAvg.length > 0 && avgData.length > 0) {
+    const currentLastTime = currentAvg[currentAvg.length - 1].x.getTime();
+    const newLastTime = avgData[avgData.length - 1].x.getTime();
+
+    if (newLastTime > currentLastTime) {
+      const addCount = avgData.filter(p => p.x.getTime() > currentLastTime).length;
+      if (addCount > 0 && addCount < avgData.length) {
+        newDatasets.forEach((ds, i) => {
+          state.chart.data.datasets[i].data.splice(0, addCount);
+          state.chart.data.datasets[i].data.push(...ds.slice(-addCount));
+        });
+        state.chart.data.datasets[3].data = eventData;
+        state.chart.update();
+        didSlide = true;
+      }
+    }
+  }
+
+  if (!didSlide) {
+    state.chart.data.datasets[0].data = maxData;
+    state.chart.data.datasets[1].data = avgData;
+    state.chart.data.datasets[2].data = minData;
+    state.chart.data.datasets[3].data = eventData;
+    state.chart.update('none');
   }
 }
 
@@ -552,6 +674,9 @@ async function init() {
 
     // Set default time range (1 hour)
     setTimeRange(1);
+
+    // Auto-refresh every minute
+    startAutoRefresh();
   } catch (error) {
     console.error('Initialization error:', error);
     showToast('Failed to initialize application.', 'danger');
