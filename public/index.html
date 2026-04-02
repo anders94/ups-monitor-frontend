@@ -38,6 +38,64 @@
       </div>
     </div>
 
+    <!-- Current Status Panel -->
+    <div class="row mb-2">
+      <div class="col">
+        <div class="status-panel">
+          <div class="status-group">
+            <div class="status-item">
+              <span class="status-label">Load</span>
+              <span class="status-value" id="statusLoad">--</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">VA</span>
+              <span class="status-value" id="statusVa">--</span>
+            </div>
+          </div>
+          <div class="status-divider"></div>
+          <div class="status-group">
+            <div class="status-item">
+              <span class="status-label">Battery</span>
+              <span id="statusBatteryStatus" class="badge bg-secondary">--</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Capacity</span>
+              <span class="status-value" id="statusCapacity">--</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Batt V</span>
+              <span class="status-value" id="statusBattVoltage">--</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Temp</span>
+              <span class="status-value" id="statusBattTemp">--</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Runtime</span>
+              <span class="status-value" id="statusRuntime">--</span>
+            </div>
+          </div>
+          <div class="status-divider"></div>
+          <div class="status-group">
+            <div class="status-item">
+              <span class="status-label">In V</span>
+              <span class="status-value" id="statusInputV">--</span>
+            </div>
+            <div class="status-item">
+              <span class="status-label">Out V</span>
+              <span class="status-value" id="statusOutputV">--</span>
+            </div>
+          </div>
+          <div class="status-divider"></div>
+          <div class="status-group">
+            <span id="statusOnBattery" class="badge bg-secondary">On Batt</span>
+            <span id="statusOnLine" class="badge bg-secondary">On Line</span>
+            <span id="statusAlarms" class="badge bg-secondary">Alarms</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Stats Summary -->
     <div class="row mb-2">
       <div class="col">
@@ -71,6 +129,24 @@
       <div class="col">
         <div class="chart-container-hero">
           <canvas id="powerChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Battery Chart -->
+    <div class="row mb-2">
+      <div class="col">
+        <div class="chart-container-secondary">
+          <canvas id="batteryChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Electrical / Load Chart -->
+    <div class="row mb-2">
+      <div class="col">
+        <div class="chart-container-secondary">
+          <canvas id="electricalChart"></canvas>
         </div>
       </div>
     </div>

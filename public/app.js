@@ -5,6 +5,9 @@ const state = {
   activePresetHours: null,
   autoRefreshTimer: null,
   chart: null,
+  batteryChart: null,
+  electricalChart: null,
+  currentStatus: null,
   devices: []
 };
 
@@ -17,11 +20,26 @@ const elements = {
   customEnd: document.getElementById('customEnd'),
   applyCustomRange: document.getElementById('applyCustomRange'),
   chartCanvas: document.getElementById('powerChart'),
+  batteryChartCanvas: document.getElementById('batteryChart'),
+  electricalChartCanvas: document.getElementById('electricalChart'),
   avgPower: document.getElementById('avgPower'),
   peakPower: document.getElementById('peakPower'),
   minPower: document.getElementById('minPower'),
   batteryEvents: document.getElementById('batteryEvents'),
-  outageTime: document.getElementById('outageTime')
+  outageTime: document.getElementById('outageTime'),
+  // Status panel
+  statusLoad: document.getElementById('statusLoad'),
+  statusVa: document.getElementById('statusVa'),
+  statusBatteryStatus: document.getElementById('statusBatteryStatus'),
+  statusCapacity: document.getElementById('statusCapacity'),
+  statusBattVoltage: document.getElementById('statusBattVoltage'),
+  statusBattTemp: document.getElementById('statusBattTemp'),
+  statusRuntime: document.getElementById('statusRuntime'),
+  statusInputV: document.getElementById('statusInputV'),
+  statusOutputV: document.getElementById('statusOutputV'),
+  statusOnBattery: document.getElementById('statusOnBattery'),
+  statusOnLine: document.getElementById('statusOnLine'),
+  statusAlarms: document.getElementById('statusAlarms'),
 };
 
 // Utility Functions
@@ -144,6 +162,49 @@ async function fetchBatteryEvents(deviceId, start, end) {
     showToast('Failed to load battery events.', 'warning');
     return [];
   }
+}
+
+async function fetchCurrentStatus(deviceId) {
+  try {
+    const response = await fetch(`/api/devices/${deviceId}/status/current`);
+    if (!response.ok) throw new Error('Failed to fetch current status');
+    const data = await response.json();
+    return data.data?.currentMetric || null;
+  } catch (error) {
+    console.error('Error fetching current status:', error);
+    return null;
+  }
+}
+
+// Status Panel
+function renderStatusPanel(metric) {
+  if (!metric) return;
+  const fmtNum = (val, decimals = 0) => val != null ? parseFloat(val).toFixed(decimals) : '--';
+
+  elements.statusLoad.textContent = metric.outputLoadPercent != null ? `${fmtNum(metric.outputLoadPercent)}%` : '--';
+  elements.statusVa.textContent = metric.outputPowerVa != null ? `${fmtNum(metric.outputPowerVa)} VA` : '--';
+
+  const battStatus = metric.batteryStatus || '--';
+  elements.statusBatteryStatus.textContent = battStatus;
+  const pillClass = battStatus === 'normal' ? 'bg-success'
+    : battStatus === 'low' ? 'bg-warning text-dark'
+    : battStatus === 'depleted' ? 'bg-danger'
+    : 'bg-secondary';
+  elements.statusBatteryStatus.className = `badge ${pillClass}`;
+
+  elements.statusCapacity.textContent = metric.batteryCapacityPercent != null ? `${fmtNum(metric.batteryCapacityPercent)}%` : '--';
+  elements.statusBattVoltage.textContent = metric.batteryVoltage != null ? `${fmtNum(metric.batteryVoltage, 1)} V` : '--';
+  elements.statusBattTemp.textContent = metric.batteryTemperature != null ? `${fmtNum(metric.batteryTemperature)}°C` : '--';
+  elements.statusRuntime.textContent = metric.batteryRuntimeRemainingSeconds != null
+    ? formatDuration(metric.batteryRuntimeRemainingSeconds)
+    : '--';
+
+  elements.statusInputV.textContent = metric.inputVoltage != null ? `${fmtNum(metric.inputVoltage)} V` : '--';
+  elements.statusOutputV.textContent = metric.outputVoltage != null ? `${fmtNum(metric.outputVoltage)} V` : '--';
+
+  elements.statusOnBattery.className = `badge ${metric.onBattery ? 'bg-warning text-dark' : 'bg-secondary'}`;
+  elements.statusOnLine.className = `badge ${metric.onLine ? 'bg-success' : 'bg-secondary'}`;
+  elements.statusAlarms.className = `badge ${metric.alarmsPresent ? 'bg-danger' : 'bg-secondary'}`;
 }
 
 // Chart Functions
@@ -273,7 +334,8 @@ function initChart() {
         zoom: {
           zoom: {
             wheel: {
-              enabled: true
+              enabled: true,
+              modifierKey: 'ctrl'
             },
             pinch: {
               enabled: true
@@ -321,6 +383,300 @@ function initChart() {
           grid: {
             drawOnChartArea: false
           }
+        }
+      }
+    }
+  });
+}
+
+function initBatteryChart() {
+  const ctx = elements.batteryChartCanvas.getContext('2d');
+  state.batteryChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      datasets: [
+        // Dataset 0: Max capacity (transparent, fill to avg)
+        {
+          label: 'Max Capacity',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(33, 150, 243, 0.2)',
+          borderWidth: 0,
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          fill: { target: '+1', above: 'rgba(33, 150, 243, 0.2)', below: 'rgba(33, 150, 243, 0.2)' },
+          yAxisID: 'y',
+          order: 3
+        },
+        // Dataset 1: Avg capacity (blue line, fill to min)
+        {
+          label: 'Battery Capacity',
+          data: [],
+          borderColor: 'rgb(33, 150, 243)',
+          backgroundColor: 'rgb(33, 150, 243)',
+          borderWidth: 2,
+          fill: { target: '+1', above: 'rgba(33, 150, 243, 0.1)', below: 'rgba(33, 150, 243, 0.1)' },
+          tension: 0.4,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          yAxisID: 'y',
+          order: 1
+        },
+        // Dataset 2: Min capacity (transparent)
+        {
+          label: 'Min Capacity',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(33, 150, 243, 0.2)',
+          borderWidth: 0,
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          fill: false,
+          yAxisID: 'y',
+          order: 2
+        },
+        // Dataset 3: Runtime remaining (right Y)
+        {
+          label: 'Runtime',
+          data: [],
+          borderColor: 'rgb(255, 152, 0)',
+          backgroundColor: 'rgb(255, 152, 0)',
+          borderWidth: 2,
+          tension: 0.4,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          yAxisID: 'y2',
+          order: 0
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: {
+          display: true,
+          position: 'top',
+          labels: {
+            generateLabels: function(chart) {
+              const colors = [
+                { fill: 'rgba(33, 150, 243, 0.5)', stroke: 'rgb(33, 150, 243)' },
+                { fill: 'rgba(33, 150, 243, 0.5)', stroke: 'rgb(33, 150, 243)' },
+                { fill: 'rgba(33, 150, 243, 0.5)', stroke: 'rgb(33, 150, 243)' },
+                { fill: 'rgba(255, 152, 0, 0.5)',  stroke: 'rgb(255, 152, 0)' }
+              ];
+              return chart.data.datasets
+                .map((ds, i) => ({
+                  text: ds.label,
+                  fillStyle: colors[i].fill,
+                  strokeStyle: colors[i].stroke,
+                  lineWidth: 2,
+                  hidden: !!ds.hidden,
+                  index: i,
+                  datasetIndex: i
+                }))
+                .filter((_, i) => i === 1 || i === 3);
+            }
+          }
+        },
+        tooltip: {
+          mode: 'index',
+          intersect: false,
+          callbacks: {
+            label: function(context) {
+              const i = context.datasetIndex;
+              const val = context.parsed.y;
+              if (val == null) return null;
+              if (i === 0) return `Max: ${val.toFixed(1)}%`;
+              if (i === 1) return `Capacity: ${val.toFixed(1)}%`;
+              if (i === 2) return `Min: ${val.toFixed(1)}%`;
+              if (i === 3) return `Runtime: ${val.toFixed(0)} min`;
+              return null;
+            }
+          }
+        },
+        zoom: {
+          zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x' },
+          pan: { enabled: true, mode: 'x' }
+        }
+      },
+      scales: {
+        x: {
+          type: 'time',
+          time: {
+            tooltipFormat: 'PPpp',
+            displayFormats: { hour: 'HH:mm', day: 'MMM d', week: 'MMM d', month: 'MMM yyyy' }
+          }
+        },
+        y: {
+          type: 'linear',
+          position: 'left',
+          title: { display: true, text: 'Battery Capacity (%)' },
+          min: 0,
+          max: 100
+        },
+        y2: {
+          type: 'linear',
+          position: 'right',
+          title: { display: true, text: 'Runtime (min)' },
+          beginAtZero: true,
+          grid: { drawOnChartArea: false }
+        }
+      }
+    }
+  });
+}
+
+function initElectricalChart() {
+  const ctx = elements.electricalChartCanvas.getContext('2d');
+  state.electricalChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      datasets: [
+        // Dataset 0: Max load (transparent, fill to avg)
+        {
+          label: 'Max Load',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(255, 193, 7, 0.2)',
+          borderWidth: 0,
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          fill: { target: '+1', above: 'rgba(255, 193, 7, 0.2)', below: 'rgba(255, 193, 7, 0.2)' },
+          yAxisID: 'y',
+          order: 3
+        },
+        // Dataset 1: Avg load (amber line, fill to min)
+        {
+          label: 'Load',
+          data: [],
+          borderColor: 'rgb(255, 160, 0)',
+          backgroundColor: 'rgb(255, 160, 0)',
+          borderWidth: 2,
+          fill: { target: '+1', above: 'rgba(255, 193, 7, 0.1)', below: 'rgba(255, 193, 7, 0.1)' },
+          tension: 0.4,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          yAxisID: 'y',
+          order: 1
+        },
+        // Dataset 2: Min load (transparent)
+        {
+          label: 'Min Load',
+          data: [],
+          borderColor: 'transparent',
+          backgroundColor: 'rgba(255, 193, 7, 0.2)',
+          borderWidth: 0,
+          pointRadius: 0,
+          pointHoverRadius: 0,
+          fill: false,
+          yAxisID: 'y',
+          order: 2
+        },
+        // Dataset 3: Input voltage (right Y)
+        {
+          label: 'Input Voltage',
+          data: [],
+          borderColor: 'rgb(0, 188, 212)',
+          backgroundColor: 'rgb(0, 188, 212)',
+          borderWidth: 2,
+          tension: 0.4,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          yAxisID: 'y2',
+          order: 0
+        },
+        // Dataset 4: Output voltage (right Y, dashed)
+        {
+          label: 'Output Voltage',
+          data: [],
+          borderColor: 'rgb(156, 39, 176)',
+          backgroundColor: 'rgb(156, 39, 176)',
+          borderWidth: 2,
+          borderDash: [5, 3],
+          tension: 0.4,
+          pointRadius: 0,
+          pointHoverRadius: 5,
+          yAxisID: 'y2',
+          order: 0
+        }
+      ]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: {
+          display: true,
+          position: 'top',
+          labels: {
+            generateLabels: function(chart) {
+              const colors = [
+                { fill: 'rgba(255, 193, 7, 0.5)',  stroke: 'rgb(255, 160, 0)' },
+                { fill: 'rgba(255, 193, 7, 0.5)',  stroke: 'rgb(255, 160, 0)' },
+                { fill: 'rgba(255, 193, 7, 0.5)',  stroke: 'rgb(255, 160, 0)' },
+                { fill: 'rgba(0, 188, 212, 0.5)',  stroke: 'rgb(0, 188, 212)' },
+                { fill: 'rgba(156, 39, 176, 0.5)', stroke: 'rgb(156, 39, 176)' }
+              ];
+              return chart.data.datasets
+                .map((ds, i) => ({
+                  text: ds.label,
+                  fillStyle: colors[i].fill,
+                  strokeStyle: colors[i].stroke,
+                  lineWidth: 2,
+                  hidden: !!ds.hidden,
+                  index: i,
+                  datasetIndex: i
+                }))
+                .filter((_, i) => i === 1 || i === 3 || i === 4);
+            }
+          }
+        },
+        tooltip: {
+          mode: 'index',
+          intersect: false,
+          callbacks: {
+            label: function(context) {
+              const i = context.datasetIndex;
+              const val = context.parsed.y;
+              if (val == null) return null;
+              if (i === 0) return `Max Load: ${val.toFixed(1)}%`;
+              if (i === 1) return `Load: ${val.toFixed(1)}%`;
+              if (i === 2) return `Min Load: ${val.toFixed(1)}%`;
+              if (i === 3) return `Input V: ${val.toFixed(1)} V`;
+              if (i === 4) return `Output V: ${val.toFixed(1)} V`;
+              return null;
+            }
+          }
+        },
+        zoom: {
+          zoom: { wheel: { enabled: true }, pinch: { enabled: true }, mode: 'x' },
+          pan: { enabled: true, mode: 'x' }
+        }
+      },
+      scales: {
+        x: {
+          type: 'time',
+          time: {
+            tooltipFormat: 'PPpp',
+            displayFormats: { hour: 'HH:mm', day: 'MMM d', week: 'MMM d', month: 'MMM yyyy' }
+          }
+        },
+        y: {
+          type: 'linear',
+          position: 'left',
+          title: { display: true, text: 'Load (%)' },
+          min: 0,
+          max: 100
+        },
+        y2: {
+          type: 'linear',
+          position: 'right',
+          title: { display: true, text: 'Voltage (V)' },
+          beginAtZero: false,
+          grid: { drawOnChartArea: false }
         }
       }
     }
@@ -405,6 +761,115 @@ function updateChart(metricsData, eventsData) {
 
   // Update chart
   state.chart.update();
+}
+
+function updateBatteryChart(metricsData) {
+  if (!state.batteryChart) return;
+
+  const hasMinMax = metricsData.length > 0 &&
+    (metricsData[0].minBatteryCapacityPercent !== undefined || metricsData[0].maxBatteryCapacityPercent !== undefined);
+
+  const maxCap = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.maxBatteryCapacityPercent != null ? parseFloat(m.maxBatteryCapacityPercent)
+       : m.batteryCapacityPercent != null ? parseFloat(m.batteryCapacityPercent)
+       : m.avgBatteryCapacityPercent != null ? parseFloat(m.avgBatteryCapacityPercent) : null
+  }));
+  const avgCap = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.batteryCapacityPercent != null ? parseFloat(m.batteryCapacityPercent)
+       : m.avgBatteryCapacityPercent != null ? parseFloat(m.avgBatteryCapacityPercent) : null
+  }));
+  const minCap = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.minBatteryCapacityPercent != null ? parseFloat(m.minBatteryCapacityPercent)
+       : m.batteryCapacityPercent != null ? parseFloat(m.batteryCapacityPercent)
+       : m.avgBatteryCapacityPercent != null ? parseFloat(m.avgBatteryCapacityPercent) : null
+  }));
+  const runtime = metricsData.map(m => {
+    const secs = m.batteryRuntimeRemainingSeconds != null ? m.batteryRuntimeRemainingSeconds
+                 : m.avgBatteryRuntimeRemainingSeconds != null ? m.avgBatteryRuntimeRemainingSeconds : null;
+    return {
+      x: new Date(m.timestamp || m.bucketStart),
+      y: secs != null ? Math.round(secs / 60) : null
+    };
+  });
+
+  if (hasMinMax) {
+    state.batteryChart.data.datasets[0].label = 'Max Capacity';
+    state.batteryChart.data.datasets[1].label = 'Battery Capacity';
+    state.batteryChart.data.datasets[2].label = 'Min Capacity';
+    state.batteryChart.data.datasets[0].hidden = false;
+    state.batteryChart.data.datasets[2].hidden = false;
+  } else {
+    state.batteryChart.data.datasets[0].hidden = true;
+    state.batteryChart.data.datasets[2].hidden = true;
+    state.batteryChart.data.datasets[1].label = 'Battery Capacity';
+  }
+
+  state.batteryChart.data.datasets[0].data = maxCap;
+  state.batteryChart.data.datasets[1].data = avgCap;
+  state.batteryChart.data.datasets[2].data = minCap;
+  state.batteryChart.data.datasets[3].data = runtime;
+
+  state.batteryChart.resetZoom();
+  state.batteryChart.update();
+}
+
+function updateElectricalChart(metricsData) {
+  if (!state.electricalChart) return;
+
+  const hasMinMax = metricsData.length > 0 &&
+    (metricsData[0].minOutputLoadPercent !== undefined || metricsData[0].maxOutputLoadPercent !== undefined);
+
+  const maxLoad = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.maxOutputLoadPercent != null ? parseFloat(m.maxOutputLoadPercent)
+       : m.outputLoadPercent != null ? parseFloat(m.outputLoadPercent)
+       : m.avgOutputLoadPercent != null ? parseFloat(m.avgOutputLoadPercent) : null
+  }));
+  const avgLoad = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.outputLoadPercent != null ? parseFloat(m.outputLoadPercent)
+       : m.avgOutputLoadPercent != null ? parseFloat(m.avgOutputLoadPercent) : null
+  }));
+  const minLoad = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.minOutputLoadPercent != null ? parseFloat(m.minOutputLoadPercent)
+       : m.outputLoadPercent != null ? parseFloat(m.outputLoadPercent)
+       : m.avgOutputLoadPercent != null ? parseFloat(m.avgOutputLoadPercent) : null
+  }));
+  const inputV = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.inputVoltage != null ? parseFloat(m.inputVoltage)
+       : m.avgInputVoltage != null ? parseFloat(m.avgInputVoltage) : null
+  }));
+  const outputV = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.outputVoltage != null ? parseFloat(m.outputVoltage)
+       : m.avgOutputVoltage != null ? parseFloat(m.avgOutputVoltage) : null
+  }));
+
+  if (hasMinMax) {
+    state.electricalChart.data.datasets[0].label = 'Max Load';
+    state.electricalChart.data.datasets[1].label = 'Load';
+    state.electricalChart.data.datasets[2].label = 'Min Load';
+    state.electricalChart.data.datasets[0].hidden = false;
+    state.electricalChart.data.datasets[2].hidden = false;
+  } else {
+    state.electricalChart.data.datasets[0].hidden = true;
+    state.electricalChart.data.datasets[2].hidden = true;
+    state.electricalChart.data.datasets[1].label = 'Load';
+  }
+
+  state.electricalChart.data.datasets[0].data = maxLoad;
+  state.electricalChart.data.datasets[1].data = avgLoad;
+  state.electricalChart.data.datasets[2].data = minLoad;
+  state.electricalChart.data.datasets[3].data = inputV;
+  state.electricalChart.data.datasets[4].data = outputV;
+
+  state.electricalChart.resetZoom();
+  state.electricalChart.update();
 }
 
 function renderStats(metricsData, eventsData) {
@@ -523,13 +988,19 @@ async function loadData() {
   showLoading();
 
   try {
-    const [metricsData, eventsData] = await Promise.all([
+    const [metricsData, eventsData, currentMetric] = await Promise.all([
       fetchMetrics(state.selectedDeviceId, state.timeRange.start, state.timeRange.end),
-      fetchBatteryEvents(state.selectedDeviceId, state.timeRange.start, state.timeRange.end)
+      fetchBatteryEvents(state.selectedDeviceId, state.timeRange.start, state.timeRange.end),
+      fetchCurrentStatus(state.selectedDeviceId)
     ]);
 
+    state.currentStatus = currentMetric;
+
     updateChart(metricsData, eventsData);
+    updateBatteryChart(metricsData);
+    updateElectricalChart(metricsData);
     renderStats(metricsData, eventsData);
+    renderStatusPanel(currentMetric);
   } catch (error) {
     console.error('Error loading data:', error);
     showToast('Error loading data. Please try again.', 'danger');
@@ -553,12 +1024,18 @@ async function silentLoadData() {
   if (!state.timeRange.start || !state.timeRange.end) return;
 
   try {
-    const [metricsData, eventsData] = await Promise.all([
+    const [metricsData, eventsData, currentMetric] = await Promise.all([
       fetchMetrics(state.selectedDeviceId, state.timeRange.start, state.timeRange.end),
-      fetchBatteryEvents(state.selectedDeviceId, state.timeRange.start, state.timeRange.end)
+      fetchBatteryEvents(state.selectedDeviceId, state.timeRange.start, state.timeRange.end),
+      fetchCurrentStatus(state.selectedDeviceId)
     ]);
+
+    state.currentStatus = currentMetric;
     updateChartSilent(metricsData, eventsData);
+    updateBatteryChartSilent(metricsData);
+    updateElectricalChartSilent(metricsData);
     renderStats(metricsData, eventsData);
+    renderStatusPanel(currentMetric);
   } catch (error) {
     console.error('Silent refresh error:', error);
   }
@@ -637,6 +1114,91 @@ function updateChartSilent(metricsData, eventsData) {
   }
 }
 
+function updateBatteryChartSilent(metricsData) {
+  if (!state.batteryChart) return;
+
+  const hasMinMax = metricsData.length > 0 &&
+    (metricsData[0].minBatteryCapacityPercent !== undefined || metricsData[0].maxBatteryCapacityPercent !== undefined);
+
+  const maxCap = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.maxBatteryCapacityPercent != null ? parseFloat(m.maxBatteryCapacityPercent)
+       : m.batteryCapacityPercent != null ? parseFloat(m.batteryCapacityPercent)
+       : m.avgBatteryCapacityPercent != null ? parseFloat(m.avgBatteryCapacityPercent) : null
+  }));
+  const avgCap = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.batteryCapacityPercent != null ? parseFloat(m.batteryCapacityPercent)
+       : m.avgBatteryCapacityPercent != null ? parseFloat(m.avgBatteryCapacityPercent) : null
+  }));
+  const minCap = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.minBatteryCapacityPercent != null ? parseFloat(m.minBatteryCapacityPercent)
+       : m.batteryCapacityPercent != null ? parseFloat(m.batteryCapacityPercent)
+       : m.avgBatteryCapacityPercent != null ? parseFloat(m.avgBatteryCapacityPercent) : null
+  }));
+  const runtime = metricsData.map(m => {
+    const secs = m.batteryRuntimeRemainingSeconds != null ? m.batteryRuntimeRemainingSeconds
+                 : m.avgBatteryRuntimeRemainingSeconds != null ? m.avgBatteryRuntimeRemainingSeconds : null;
+    return {
+      x: new Date(m.timestamp || m.bucketStart),
+      y: secs != null ? Math.round(secs / 60) : null
+    };
+  });
+
+  state.batteryChart.data.datasets[0].hidden = !hasMinMax;
+  state.batteryChart.data.datasets[2].hidden = !hasMinMax;
+  state.batteryChart.data.datasets[0].data = maxCap;
+  state.batteryChart.data.datasets[1].data = avgCap;
+  state.batteryChart.data.datasets[2].data = minCap;
+  state.batteryChart.data.datasets[3].data = runtime;
+  state.batteryChart.update('none');
+}
+
+function updateElectricalChartSilent(metricsData) {
+  if (!state.electricalChart) return;
+
+  const hasMinMax = metricsData.length > 0 &&
+    (metricsData[0].minOutputLoadPercent !== undefined || metricsData[0].maxOutputLoadPercent !== undefined);
+
+  const maxLoad = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.maxOutputLoadPercent != null ? parseFloat(m.maxOutputLoadPercent)
+       : m.outputLoadPercent != null ? parseFloat(m.outputLoadPercent)
+       : m.avgOutputLoadPercent != null ? parseFloat(m.avgOutputLoadPercent) : null
+  }));
+  const avgLoad = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.outputLoadPercent != null ? parseFloat(m.outputLoadPercent)
+       : m.avgOutputLoadPercent != null ? parseFloat(m.avgOutputLoadPercent) : null
+  }));
+  const minLoad = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.minOutputLoadPercent != null ? parseFloat(m.minOutputLoadPercent)
+       : m.outputLoadPercent != null ? parseFloat(m.outputLoadPercent)
+       : m.avgOutputLoadPercent != null ? parseFloat(m.avgOutputLoadPercent) : null
+  }));
+  const inputV = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.inputVoltage != null ? parseFloat(m.inputVoltage)
+       : m.avgInputVoltage != null ? parseFloat(m.avgInputVoltage) : null
+  }));
+  const outputV = metricsData.map(m => ({
+    x: new Date(m.timestamp || m.bucketStart),
+    y: m.outputVoltage != null ? parseFloat(m.outputVoltage)
+       : m.avgOutputVoltage != null ? parseFloat(m.avgOutputVoltage) : null
+  }));
+
+  state.electricalChart.data.datasets[0].hidden = !hasMinMax;
+  state.electricalChart.data.datasets[2].hidden = !hasMinMax;
+  state.electricalChart.data.datasets[0].data = maxLoad;
+  state.electricalChart.data.datasets[1].data = avgLoad;
+  state.electricalChart.data.datasets[2].data = minLoad;
+  state.electricalChart.data.datasets[3].data = inputV;
+  state.electricalChart.data.datasets[4].data = outputV;
+  state.electricalChart.update('none');
+}
+
 // Event Listeners
 elements.deviceSelector.addEventListener('change', (e) => {
   state.selectedDeviceId = parseInt(e.target.value);
@@ -656,9 +1218,9 @@ elements.applyCustomRange.addEventListener('click', () => {
 
 // Window resize handler for chart responsiveness
 window.addEventListener('resize', () => {
-  if (state.chart) {
-    state.chart.resize();
-  }
+  if (state.chart) state.chart.resize();
+  if (state.batteryChart) state.batteryChart.resize();
+  if (state.electricalChart) state.electricalChart.resize();
 });
 
 // Initialization
@@ -666,8 +1228,10 @@ async function init() {
   showLoading();
 
   try {
-    // Initialize chart
+    // Initialize charts
     initChart();
+    initBatteryChart();
+    initElectricalChart();
 
     // Load devices
     await fetchDevices();

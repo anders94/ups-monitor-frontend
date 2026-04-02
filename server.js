@@ -48,6 +48,21 @@ app.get('/api/devices/:id/metrics/power', async (req, res) => {
   }
 });
 
+// GET /api/devices/:id/status/current
+app.get('/api/devices/:id/status/current', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const response = await axios.get(`${BACKEND_URL}/api/v1/devices/${id}/status/current`);
+    res.json(response.data);
+  } catch (error) {
+    console.error('Error fetching current status:', error.message);
+    res.status(error.response?.status || 500).json({
+      error: 'Failed to fetch current status',
+      message: error.message
+    });
+  }
+});
+
 // GET /api/devices/:id/battery-events
 app.get('/api/devices/:id/battery-events', async (req, res) => {
   try {
