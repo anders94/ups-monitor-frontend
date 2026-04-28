@@ -5,6 +5,7 @@ const cors = require('cors');
 const path = require('path');
 
 const app = express();
+const HOST = process.env.HOST || '127.0.0.1';
 const PORT = process.env.PORT || 3000;
 const BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:4000';
 
@@ -103,7 +104,7 @@ app.use((err, req, res, next) => {
 });
 
 // Start server
-app.listen(PORT, () => {
-  console.log(`UPS Monitor Frontend running on http://localhost:${PORT}`);
+app.listen(PORT, HOST, () => {
+  console.log(`UPS Monitor Frontend running on http://${HOST}:${PORT}`);
   console.log(`Proxying API requests to ${BACKEND_URL}`);
 });
