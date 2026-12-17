@@ -40,6 +40,10 @@ Names decide roles. The UPS with "basement" in its name powers the internet and 
 - **Recorded** outages come from the backend. Those of 5 minutes or less with input voltage still present are labelled as likely self-tests.
 - **Estimated** outages are hours where battery charge fell below 95% with no recorded event. The backend did not record outages before December 2026. Their timing is accurate only to the hour.
 
+### Very small loads
+
+A UPS reports 0 W when its load is too small to measure. The site shows these as, for example, `<43 W`, using the smallest load that UPS reported in the past 29 days. Totals count them as zero and say so.
+
 ### Time ranges
 
 The backend keeps raw samples for 30 days, so longer ranges use its stored hourly, 6-hour or daily averages (see `chooseBucket`).

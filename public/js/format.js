@@ -1,5 +1,7 @@
 const dash = '–';
 export const watts = (v) => (v == null ? dash : `${Math.round(v).toLocaleString()} W`);
+// Loads below what a UPS can measure read as 0 W, so show the cutoff instead.
+export const load = (v, floor) => (v != null && floor && v < floor ? `<${watts(floor)}` : watts(v));
 export const percent = (v) => (v == null ? dash : `${Math.round(v)}%`);
 export const volts = (v) => (v == null ? dash : `${Math.round(v)} V`);
 export function duration(seconds) {

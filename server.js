@@ -1,7 +1,7 @@
 require('dotenv').config();
 const express = require('express');
 const path = require('path');
-const { chooseBucket, toPoint, toStatus, publicDevice } = require('./lib/metrics');
+const { lowestReading, chooseBucket, toPoint, toStatus, publicDevice } = require('./lib/metrics');
 const { estimateOutages, dropRecorded, fromEvent, classify, isBrief } = require('./lib/outages');
 
 const app = express();
@@ -56,6 +56,21 @@ app.get('/api/devices', route(async (_req, res) => {
   res.json({ data: await getDevices() });
 }));
 
+// Smallest load a UPS can measure, or null if it hasn't read zero.
+const floors = new Map();
+async function getFloor(id, status, series) {
+  if (status?.watts !== 0 && !series.some((p) => p.wMin === 0)) return null;
+  const cached = floors.get(id);
+  if (cached && Date.now() - cached.at < DAY_MS) return cached.value;
+  const end = new Date();
+  const rows = await backend(`/devices/${id}/metrics/power`, {
+    start: new Date(end - 29 * DAY_MS), end, bucket: 300,
+  });
+  const value = lowestReading(rows);
+  floors.set(id, { at: Date.now(), value });
+  return value;
+}
+
 app.get('/api/overview', route(async (req, res) => {
   const end = req.query.end ? new Date(req.query.end) : new Date();
   const start = req.query.start ? new Date(req.query.start) : new Date(end - DAY_MS);
@@ -72,10 +87,17 @@ app.get('/api/overview', route(async (req, res) => {
     for (const r of [status, series]) {
       if (r.status === 'rejected') console.error(`Device ${device.id}:`, r.reason.message);
     }
+    const current = status.status === 'fulfilled' ? toStatus(status.value.currentMetric) : null;
+    const points = series.status === 'fulfilled' ? series.value : [];
+    const floor = await getFloor(device.id, current, points).catch((error) => {
+      console.error(`Device ${device.id} load cutoff:`, error.message);
+      return null;
+    });
     return {
       ...device,
-      status: status.status === 'fulfilled' ? toStatus(status.value.currentMetric) : null,
-      series: series.status === 'fulfilled' ? series.value : [],
+      status: current,
+      series: points,
+      floor,
       error: status.status === 'rejected' || series.status === 'rejected',
     };
   }));

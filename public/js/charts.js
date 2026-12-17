@@ -59,7 +59,7 @@ export class LineChart {
       h('div', { class: 'plot' }, this.canvas, this.none), this.details);
   }
 
-  // series: [{ name, color, points, value, band?: [min, max], width? }]
+  // series: [{ name, color, points, value, band?: [min, max], width?, format? }]
   update({ series, start, end, bucket, outages }) {
     this.last = { series, start, end, bucket, outages };
     const times = [...new Set(series.flatMap((s) => s.points.map((p) => p.t)))].sort((a, b) => a - b);
@@ -73,7 +73,7 @@ export class LineChart {
       });
       const color = css(s.color);
       const base = {
-        borderColor: color, backgroundColor: color, pointRadius: 0, pointHoverRadius: 4,
+        format: s.format ?? this.format, borderColor: color, backgroundColor: color, pointRadius: 0, pointHoverRadius: 4,
         pointHoverBorderColor: css('--surface'), pointHoverBorderWidth: 2,
         borderJoinStyle: 'round', clip: 4, spanGaps: bucket * 1000 * 2.5,
       };
@@ -143,7 +143,7 @@ export class LineChart {
             titleFont: { ...font, weight: 400 }, bodyFont: { ...font, size: 13 },
             callbacks: {
               title: (items) => (items.length ? dateTime(items[0].parsed.x) : ''),
-              label: (item) => `${this.format(item.parsed.y)}  ${item.dataset.label}`,
+              label: (item) => `${item.dataset.format(item.parsed.y)}  ${item.dataset.label}`,
               labelPointStyle: () => ({ pointStyle: 'line', rotation: 0 }),
             },
           },
@@ -157,7 +157,7 @@ export class LineChart {
     this.table.replaceChildren(h('table', {},
       h('thead', {}, h('tr', {}, h('th', {}, 'Time'), this.last.series.map((s) => h('th', {}, s.name)))),
       h('tbody', {}, [...this.rows].reverse().map((r) =>
-        h('tr', {}, h('td', {}, dateTime(r.t)), r.values.map((v) => h('td', {}, this.format(v))))))));
+        h('tr', {}, h('td', {}, dateTime(r.t)), r.values.map((v, i) => h('td', {}, (this.last.series[i].format ?? this.format)(v))))))));
   }
 
   // Canvas colors are fixed when drawn, so a light/dark switch needs a rebuild.
