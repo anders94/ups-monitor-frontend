@@ -5,6 +5,7 @@ const { chooseBucket, toPoint, toStatus, publicDevice } = require('./lib/metrics
 const { estimateOutages, dropRecorded, fromEvent, classify, isBrief } = require('./lib/outages');
 
 const app = express();
+const HOST = process.env.HOST || '127.0.0.1';
 const PORT = process.env.PORT || 3000;
 const BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:4000';
 const DAY_MS = 24 * 3600 * 1000;
@@ -147,6 +148,8 @@ app.get('/vendor/:file', (req, res) => {
 });
 app.use(express.static(path.join(__dirname, 'public')));
 
-app.listen(PORT, () => {
-  console.log(`UPS Monitor Frontend on http://localhost:${PORT}, backend ${BACKEND_URL}`);
+// Start server
+app.listen(PORT, HOST, () => {
+  console.log(`UPS Monitor Frontend running on http://${HOST}:${PORT}`);
+  console.log(`Proxying API requests to ${BACKEND_URL}`);
 });
