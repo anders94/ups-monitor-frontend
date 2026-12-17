@@ -1,196 +1,32 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>UPS Monitor - Power Consumption Dashboard</title>
-
-  <!-- Bootstrap 5 CSS -->
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-
-  <!-- Custom CSS -->
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f9f9f9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+  <title>UPS monitor</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23257de0' d='M13 2 4 14h6l-1 8 9-12h-6z'/></svg>">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <!-- Loading Spinner Overlay -->
-  <div id="loadingSpinner" class="loading-overlay d-none">
-    <div class="spinner-border text-primary" role="status">
-      <span class="visually-hidden">Loading...</span>
-    </div>
-  </div>
-
-  <!-- Main Container -->
-  <div class="container-fluid py-2">
-    <!-- Header with Device & Time Range -->
-    <div class="row mb-2">
-      <div class="col">
-        <div class="compact-header">
-          <select id="deviceSelector" class="form-select form-select-sm" disabled>
-            <option value="">Loading...</option>
-          </select>
-          <div class="btn-group btn-group-sm time-range-compact" role="group">
-            <button type="button" class="btn btn-outline-primary time-range-btn active" data-hours="1">1h</button>
-            <button type="button" class="btn btn-outline-primary time-range-btn" data-hours="6">6h</button>
-            <button type="button" class="btn btn-outline-primary time-range-btn" data-hours="24">24h</button>
-            <button type="button" class="btn btn-outline-primary time-range-btn" data-hours="168">7d</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Current Status Panel -->
-    <div class="row mb-2">
-      <div class="col">
-        <div class="status-panel">
-          <div class="status-group">
-            <div class="status-item">
-              <span class="status-label">Load</span>
-              <span class="status-value" id="statusLoad">--</span>
-            </div>
-            <div class="status-item">
-              <span class="status-label">VA</span>
-              <span class="status-value" id="statusVa">--</span>
-            </div>
-          </div>
-          <div class="status-divider"></div>
-          <div class="status-group">
-            <div class="status-item">
-              <span class="status-label">Battery</span>
-              <span id="statusBatteryStatus" class="badge bg-secondary">--</span>
-            </div>
-            <div class="status-item">
-              <span class="status-label">Capacity</span>
-              <span class="status-value" id="statusCapacity">--</span>
-            </div>
-            <div class="status-item">
-              <span class="status-label">Batt V</span>
-              <span class="status-value" id="statusBattVoltage">--</span>
-            </div>
-            <div class="status-item">
-              <span class="status-label">Temp</span>
-              <span class="status-value" id="statusBattTemp">--</span>
-            </div>
-            <div class="status-item">
-              <span class="status-label">Runtime</span>
-              <span class="status-value" id="statusRuntime">--</span>
-            </div>
-          </div>
-          <div class="status-divider"></div>
-          <div class="status-group">
-            <div class="status-item">
-              <span class="status-label">In V</span>
-              <span class="status-value" id="statusInputV">--</span>
-            </div>
-            <div class="status-item">
-              <span class="status-label">Out V</span>
-              <span class="status-value" id="statusOutputV">--</span>
-            </div>
-          </div>
-          <div class="status-divider"></div>
-          <div class="status-group">
-            <span id="statusOnBattery" class="badge bg-secondary">On Batt</span>
-            <span id="statusOnLine" class="badge bg-secondary">On Line</span>
-            <span id="statusAlarms" class="badge bg-secondary">Alarms</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Stats Summary -->
-    <div class="row mb-2">
-      <div class="col">
-        <div class="stats-grid-compact">
-          <div class="stat-item-compact">
-            <div class="stat-label">Avg</div>
-            <div class="stat-value" id="avgPower">--</div>
-          </div>
-          <div class="stat-item-compact">
-            <div class="stat-label">Peak</div>
-            <div class="stat-value" id="peakPower">--</div>
-          </div>
-          <div class="stat-item-compact">
-            <div class="stat-label">Min</div>
-            <div class="stat-value" id="minPower">--</div>
-          </div>
-          <div class="stat-item-compact">
-            <div class="stat-label">Events</div>
-            <div class="stat-value" id="batteryEvents">--</div>
-          </div>
-          <div class="stat-item-compact">
-            <div class="stat-label">Outage</div>
-            <div class="stat-value" id="outageTime">--</div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Chart (Hero) -->
-    <div class="row mb-2">
-      <div class="col">
-        <div class="chart-container-hero">
-          <canvas id="powerChart"></canvas>
-        </div>
-      </div>
-    </div>
-
-    <!-- Battery Chart -->
-    <div class="row mb-2">
-      <div class="col">
-        <div class="chart-container-secondary">
-          <canvas id="batteryChart"></canvas>
-        </div>
-      </div>
-    </div>
-
-    <!-- Electrical / Load Chart -->
-    <div class="row mb-2">
-      <div class="col">
-        <div class="chart-container-secondary">
-          <canvas id="electricalChart"></canvas>
-        </div>
-      </div>
-    </div>
-
-    <!-- Collapsible Custom Range -->
-    <div class="row">
-      <div class="col">
-        <div class="text-center">
-          <button class="btn btn-link btn-sm text-muted" type="button" data-bs-toggle="collapse" data-bs-target="#customRangeCollapse">
-            Custom Date Range
-          </button>
-        </div>
-        <div class="collapse" id="customRangeCollapse">
-          <div class="custom-range-compact">
-            <div class="row g-2">
-              <div class="col-5">
-                <input type="datetime-local" id="customStart" class="form-control form-control-sm" placeholder="Start">
-              </div>
-              <div class="col-5">
-                <input type="datetime-local" id="customEnd" class="form-control form-control-sm" placeholder="End">
-              </div>
-              <div class="col-2">
-                <button type="button" id="applyCustomRange" class="btn btn-primary btn-sm w-100">Go</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Bootstrap 5 JS Bundle -->
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-
-  <!-- Chart.js -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
-
-  <!-- Chart.js Date Adapter (required for time scale) -->
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
-
-  <!-- Chart.js Zoom Plugin -->
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
-
-  <!-- Custom App JS -->
-  <script src="app.js"></script>
+  <header class="bar">
+    <nav id="nav" class="tabs" aria-label="Device"></nav>
+    <div class="ranges" role="group" aria-label="Time range" id="ranges"></div>
+    <form id="custom" class="custom" hidden>
+      <label>From <input type="datetime-local" name="start" required></label>
+      <label>To <input type="datetime-local" name="end" required></label>
+      <button type="submit">Show</button>
+      <p class="form-error" role="alert"></p>
+    </form>
+  </header>
+  <main>
+    <div id="banner" role="status"></div>
+    <div id="view"><p class="empty">Loading…</p></div>
+  </main>
+  <script src="vendor/chart.js"></script>
+  <script src="vendor/chart-dates.js"></script>
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>
