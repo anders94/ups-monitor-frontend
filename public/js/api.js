@@ -22,6 +22,8 @@ export async function loadOverview({ start, end }, signal) {
       ...d,
       short: shortName(d.name),
       role: roleOf(d.name),
+      // Zero watts with the output on means too small to measure, not no load.
+      tooLow: d.status?.watts === 0 && (d.status.onLine || d.status.onBattery),
       // Compared with the server's clock, since the phone's may be off.
       stale: !d.status || !d.lastPollSuccess || data.now - d.status.t > STALE_MS,
     }))

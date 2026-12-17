@@ -105,9 +105,9 @@ thead th { position: sticky; top: 0; background: var(--surface); color: var(--mu
   .summary { grid-template-columns: minmax(280px, 2fr) 3fr; align-items: stretch; }
   .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .devices { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
-  a.device { grid-template-columns: auto auto; justify-content: start; gap: 2px 20px; }
+  a.device { grid-template-columns: auto auto; justify-content: start; gap: 2px 16px; }
   a.device .name { grid-column: 1 / -1; }
-  a.device .figure { text-align: left; }
+  a.device .figure { text-align: left; font-size: 1.25rem; }
 }
 @media (max-width: 359px) {
   .device { column-gap: 12px; }

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { chooseBucket, publicDevice } = require('../lib/metrics');
+const { lowestReading, chooseBucket, publicDevice } = require('../lib/metrics');
 const { estimateOutages, dropRecorded, classify } = require('../lib/outages');
 
 const hour = (h, charge) => ({
@@ -42,6 +42,12 @@ test('data older than raw retention uses stored buckets', () => {
   assert.deepEqual(chooseBucket(ago(1), now, now), { bucket: 900, stored: false });
   assert.deepEqual(chooseBucket(ago(90), now, now), { bucket: 21600, stored: true });
   assert.deepEqual(chooseBucket(ago(60), ago(59), now), { bucket: 3600, stored: true });
+});
+
+test('the load cutoff is the smallest non-zero reading', () => {
+  const rows = ['0.00', '47.00', null, '43.00'].map((maxOutputPowerWatts) => ({ maxOutputPowerWatts }));
+  assert.equal(lowestReading(rows), 43);
+  assert.equal(lowestReading([{ maxOutputPowerWatts: '0.00' }]), null);
 });
 
 test('SNMP credentials never leave the server', () => {
