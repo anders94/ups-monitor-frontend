@@ -1,107 +1,152 @@
 require('dotenv').config();
 const express = require('express');
-const axios = require('axios');
-const cors = require('cors');
 const path = require('path');
+const { chooseBucket, toPoint, toStatus, publicDevice } = require('./lib/metrics');
+const { estimateOutages, dropRecorded, fromEvent, classify, isBrief } = require('./lib/outages');
 
 const app = express();
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = process.env.PORT || 3000;
 const BACKEND_URL = process.env.BACKEND_URL || 'http://127.0.0.1:4000';
+const DAY_MS = 24 * 3600 * 1000;
+const MAX_RANGE_DAYS = 366;
 
-// Middleware
-app.use(cors());
-app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.disable('x-powered-by');
 
-// Proxy routes
-// GET /api/devices
-app.get('/api/devices', async (req, res) => {
-  try {
-    const response = await axios.get(`${BACKEND_URL}/api/v1/devices`);
-    res.json(response.data);
-  } catch (error) {
-    console.error('Error fetching devices:', error.message);
-    res.status(error.response?.status || 500).json({
-      error: 'Failed to fetch devices',
-      message: error.message
-    });
+async function backend(route, params = {}) {
+  const url = new URL(`/api/v1${route}`, BACKEND_URL);
+  for (const [key, value] of Object.entries(params)) {
+    url.searchParams.set(key, value instanceof Date ? value.toISOString() : value);
   }
-});
+  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error(`Backend returned ${response.status} for ${route}`);
+  return (await response.json()).data;
+}
 
-// GET /api/devices/:id/metrics/power
-app.get('/api/devices/:id/metrics/power', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { start, end, bucket } = req.query;
+const getDevices = async () =>
+  (await backend('/devices')).filter((d) => d.enabled).map(publicDevice);
 
-    const response = await axios.get(
-      `${BACKEND_URL}/api/v1/devices/${id}/metrics/power`,
-      { params: { start, end, bucket } }
-    );
-    res.json(response.data);
-  } catch (error) {
-    console.error('Error fetching power metrics:', error.message);
-    res.status(error.response?.status || 500).json({
-      error: 'Failed to fetch power metrics',
-      message: error.message
-    });
+async function getSeries(id, start, end, { bucket, stored }) {
+  const route = `/devices/${id}/metrics/power`;
+  const rows = await backend(route, { start, end, bucket });
+  if (!stored) return rows.map(toPoint);
+
+  // Stored buckets lag behind by up to one bucket; finish with fresh 2-hour ones.
+  const points = rows.map(toPoint);
+  const last = points[points.length - 1];
+  const resume = new Date(last ? last.t + bucket * 1000 : start);
+  if (end - resume > 0 && Date.now() - resume < 29 * DAY_MS) {
+    const tail = await backend(route, { start: resume, end, bucket: 7200 });
+    points.push(...tail.map(toPoint).filter((p) => p.t >= resume.getTime()));
   }
-});
+  return points;
+}
 
-// GET /api/devices/:id/status/current
-app.get('/api/devices/:id/status/current', async (req, res) => {
+const route = (handler) => async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
-    const { id } = req.params;
-    const response = await axios.get(`${BACKEND_URL}/api/v1/devices/${id}/status/current`);
-    res.json(response.data);
+    await handler(req, res);
   } catch (error) {
-    console.error('Error fetching current status:', error.message);
-    res.status(error.response?.status || 500).json({
-      error: 'Failed to fetch current status',
-      message: error.message
-    });
+    console.error(`${req.path}:`, error.message);
+    res.status(502).json({ error: 'UPS backend unavailable' });
   }
-});
+};
 
-// GET /api/devices/:id/battery-events
-app.get('/api/devices/:id/battery-events', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { start, end } = req.query;
+app.get('/api/devices', route(async (_req, res) => {
+  res.json({ data: await getDevices() });
+}));
 
-    const response = await axios.get(
-      `${BACKEND_URL}/api/v1/devices/${id}/battery-events`,
-      { params: { start, end } }
-    );
-    res.json(response.data);
-  } catch (error) {
-    console.error('Error fetching battery events:', error.message);
-    res.status(error.response?.status || 500).json({
-      error: 'Failed to fetch battery events',
-      message: error.message
-    });
+app.get('/api/overview', route(async (req, res) => {
+  const end = req.query.end ? new Date(req.query.end) : new Date();
+  const start = req.query.start ? new Date(req.query.start) : new Date(end - DAY_MS);
+  if (!(end > start) || end - start > MAX_RANGE_DAYS * DAY_MS) {
+    return res.status(400).json({ error: 'Invalid time range' });
   }
-});
+  const choice = chooseBucket(start, end);
+  const devices = await getDevices();
+  const data = await Promise.all(devices.map(async (device) => {
+    const [status, series] = await Promise.allSettled([
+      backend(`/devices/${device.id}/status/current`),
+      getSeries(device.id, start, end, choice),
+    ]);
+    for (const r of [status, series]) {
+      if (r.status === 'rejected') console.error(`Device ${device.id}:`, r.reason.message);
+    }
+    return {
+      ...device,
+      status: status.status === 'fulfilled' ? toStatus(status.value.currentMetric) : null,
+      series: series.status === 'fulfilled' ? series.value : [],
+      error: status.status === 'rejected' || series.status === 'rejected',
+    };
+  }));
+  res.json({ now: Date.now(), start, end, bucket: choice.bucket, devices: data });
+}));
 
-// Health check
-app.get('/health', (req, res) => {
-  res.json({ status: 'ok', backend: BACKEND_URL });
-});
-
-// SPA fallback - serve index.html for all other routes
-app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
-
-// Error handling middleware
-app.use((err, req, res, next) => {
-  console.error('Server error:', err);
-  res.status(500).json({
-    error: 'Internal server error',
-    message: err.message
+// Scanning a year of hourly data is slow to change, so estimates are cached.
+const estimates = new Map();
+async function getEstimates(id) {
+  const cached = estimates.get(id);
+  if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.value;
+  const end = new Date();
+  const hourly = await backend(`/devices/${id}/metrics/power`, {
+    start: new Date(end - 365 * DAY_MS), end, bucket: 3600,
   });
+  const value = estimateOutages(hourly);
+  estimates.set(id, { at: Date.now(), value });
+  return value;
+}
+
+// What happened during an event never changes once it has ended.
+const kinds = new Map();
+async function getKind(id, event, outage) {
+  if (!isBrief(outage)) return 'outage';
+  if (kinds.has(event.id)) return kinds.get(event.id);
+  const samples = await backend(`/devices/${id}/metrics/power`, {
+    start: new Date(outage.start - 60000), end: new Date(outage.end), bucket: 60,
+  });
+  const kind = classify(outage, samples);
+  kinds.set(event.id, kind);
+  return kind;
+}
+
+app.get('/api/outages', route(async (_req, res) => {
+  const end = new Date();
+  const start = new Date(end - 365 * DAY_MS);
+  const devices = await getDevices();
+  const lists = await Promise.allSettled(devices.map(async ({ id }) => {
+    const [events, estimated] = await Promise.all([
+      backend(`/devices/${id}/battery-events`, { start, end, limit: 200 }),
+      getEstimates(id),
+    ]);
+    const recorded = await Promise.all(events.map(async (event) => {
+      const outage = fromEvent(event);
+      return { ...outage, deviceId: id, estimated: false, kind: await getKind(id, event, outage) };
+    }));
+    return [
+      ...recorded,
+      ...dropRecorded(estimated, recorded)
+        .map((e) => ({ ...e, deviceId: id, estimated: true, kind: 'outage' })),
+    ];
+  }));
+  const data = lists.flatMap((l) => (l.status === 'fulfilled' ? l.value : []));
+  const missing = devices.filter((_, i) => lists[i].status === 'rejected').map((d) => d.id);
+  if (missing.length) console.error('No outage history for devices', missing.join(', '));
+  res.json({ data: data.sort((a, b) => b.start - a.start), missing });
+}));
+
+app.get('/health', (_req, res) => res.json({ status: 'ok' }));
+app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
+
+// Chart libraries are served locally so the page loads while the internet is down.
+const vendor = {
+  'chart.js': path.join(__dirname, 'node_modules/chart.js/dist/chart.umd.js'),
+  'chart-dates.js': path.join(__dirname, 'node_modules/chartjs-adapter-date-fns/dist/chartjs-adapter-date-fns.bundle.min.js'),
+};
+app.get('/vendor/:file', (req, res) => {
+  if (!Object.hasOwn(vendor, req.params.file)) return res.sendStatus(404);
+  res.sendFile(vendor[req.params.file], { maxAge: '1d' });
 });
+app.use(express.static(path.join(__dirname, 'public')));
 
 // Start server
 app.listen(PORT, HOST, () => {
